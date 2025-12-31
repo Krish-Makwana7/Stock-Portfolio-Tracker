@@ -1,0 +1,133 @@
+import warnings
+import yfinance as yf
+import requests
+
+# Suppress warnings (including yfinance internal warnings)
+warnings.simplefilter("ignore")
+
+# List of available stock symbols
+available_stocks = [
+    "TATAMOTORS.NS",
+    "M&M.NS",
+    "OLA.NS",
+    "AAPL",
+    "TSLA",
+    "GOOGL",
+    "MSFT"
+]
+
+API_KEY = "YOUR_EXCHANGERATE_API_KEY"  # Replace if needed for currency conversion
+BASE_CURRENCY = "USD"
+TARGET_CURRENCY = "USD"  # Fixed USD currency
+
+def get_exchange_rate(target_currency):
+    if target_currency == BASE_CURRENCY:
+        return 1.0
+    try:
+        url = f"https://v6.exchangerate-api.com/v6/{API_KEY}/latest/{BASE_CURRENCY}"
+        response = requests.get(url)
+        data = response.json()
+        if data['result'] == "success":
+            return data['conversion_rates'].get(target_currency.upper(), None)
+    except Exception:
+        pass
+    return None
+
+def convert_currency(amount, target_currency):
+    rate = get_exchange_rate(target_currency)
+    if rate:
+        return amount * rate
+    else:
+        print(f"Warning: Currency '{target_currency}' not supported. Showing amount in {BASE_CURRENCY}.")
+        return amount
+
+def get_stock_price_and_change(stock_symbol):
+    try:
+        stock = yf.Ticker(stock_symbol)
+        info = stock.info
+        current_price = info.get('regularMarketPrice', None)
+        previous_close = info.get('previousClose', None)
+        if current_price is None or previous_close is None:
+            raise ValueError("Price data not available")
+
+        change = current_price - previous_close
+        percent_change = (change / previous_close * 100) if previous_close else 0
+        return current_price, change, percent_change
+
+    except Exception:
+        # Silently suppress HTTP 404 and similar errors, show custom warning only
+        print(f"Warning: Could not fetch data for '{stock_symbol}'. Skipping.")
+        return None, None, None
+
+def calculate_investment(stock_dict, target_currency):
+    total = 0
+    print("\nStock Prices and Changes:")
+    print(f"{'Stock':<12}{'Price (USD)':<15}{'Change (USD)':<15}{'% Change':<12}{'Quantity':<10}{'Value ('+target_currency+')':<20}")
+    for stock_symbol, qty in stock_dict.items():
+        symbol = stock_symbol.upper()
+        price_usd, change, pct_change = get_stock_price_and_change(symbol)
+        if price_usd is None:
+            continue
+        price_converted = convert_currency(price_usd, target_currency)
+        value = price_converted * qty
+        total += value
+        print(f"{symbol:<12}{price_usd:<15.2f}{change:<15.2f}{pct_change:<12.2f}{qty:<10}{value:<20.2f}")
+    return total
+
+def show_available_stocks():
+    print("\nAvailable Stock Symbols:")
+    for s in available_stocks:
+        print(f" - {s}")
+    print()
+
+def show_help():
+    print("\n--- Stock Tracker Help ---")
+    print("Enter stock symbols (e.g., AAPL, TSLA) and quantities to calculate investment.")
+    print("Type 'help' to show this message again, 'done' to finish entering stocks.\n")
+
+def get_user_stocks():
+    user_stocks = {}
+    print("Enter your stock investments.")
+    print("Type 'help' for instructions, 'done' to finish.")
+    while True:
+        stock = input("Stock symbol: ").strip()
+        if stock.lower() == "done":
+            break
+        if stock.lower() == "help":
+            show_help()
+            continue
+        if stock.upper() not in available_stocks:
+            print("Stock symbol not recognized or unsupported. Type 'help' for help.")
+            continue
+        qty = input("Quantity: ").strip()
+        if not qty.isdigit():
+            print("Please enter a valid quantity (integer).")
+            continue
+        user_stocks[stock.upper()] = int(qty)
+    return user_stocks
+
+# Main program
+show_help()
+show_available_stocks()
+user_stocks = get_user_stocks()
+if not user_stocks:
+    print("No stocks entered. Exiting.")
+    exit()
+
+total_investment = calculate_investment(user_stocks, TARGET_CURRENCY)
+print(f"\nTotal investment value: {TARGET_CURRENCY} {total_investment:.2f}")
+
+save_option = input("Save results to file? (yes/no): ").strip().lower()
+if save_option == "yes":
+    filename = input("Enter filename (.txt or .csv): ").strip()
+    with open(filename, 'w') as f:
+        f.write("Stock,Quantity,Price_USD,Change_USD,Percent_Change,Price_in_Target,Value_in_Target\n")
+        for stock_symbol, qty in user_stocks.items():
+            price_usd, change, pct_change = get_stock_price_and_change(stock_symbol)
+            if price_usd is None:
+                continue
+            price_conv = convert_currency(price_usd, TARGET_CURRENCY)
+            value = price_conv * qty
+            f.write(f"{stock_symbol},{qty},{price_usd:.2f},{change:.2f},{pct_change:.2f},{price_conv:.2f},{value:.2f}\n")
+        f.write(f"Total Investment,,,,,{total_investment:.2f}\n")
+    print(f"Results saved to {filename}")
